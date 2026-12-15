@@ -18,6 +18,7 @@ export async function buildApp(
 ): Promise<FastifyInstance> {
   const app = Fastify({
     logger: { level: config.LOG_LEVEL },
+    trustProxy: config.TRUST_PROXY,
   });
 
   app.setErrorHandler((error, request, reply) => {

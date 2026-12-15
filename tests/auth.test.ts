@@ -1,45 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
+import { fakeDb, fakeRedis } from './fakeDb.js';
 import { testConfig } from './helpers.js';
-
-interface Row {
-  id: string;
-  email: string;
-  password_hash: string;
-}
-
-/** Tiny in-memory stand-in for the users table, keyed on the exact SQL the service runs. */
-function fakeDb() {
-  const rows: Row[] = [];
-  const query = vi.fn(async (text: string, params: unknown[] = []) => {
-    if (text.startsWith('INSERT INTO users')) {
-      const [email, hash] = params as [string, string];
-      if (rows.some((r) => r.email.toLowerCase() === email.toLowerCase())) {
-        throw Object.assign(new Error('duplicate key value'), { code: '23505' });
-      }
-      const row = { id: crypto.randomUUID(), email, password_hash: hash };
-      rows.push(row);
-      return { rows: [{ id: row.id, email: row.email }] };
-    }
-    if (text.includes('WHERE lower(email)')) {
-      return { rows: rows.filter((r) => r.email.toLowerCase() === params[0]) };
-    }
-    if (text.includes('WHERE id =')) {
-      return {
-        rows: rows.filter((r) => r.id === params[0]).map(({ id, email }) => ({ id, email })),
-      };
-    }
-    throw new Error(`unexpected query: ${text}`);
-  });
-  return { rows, query, end: vi.fn() };
-}
-
-const fakeRedis = () => ({
-  ping: vi.fn().mockResolvedValue('PONG'),
-  quit: vi.fn().mockResolvedValue('OK'),
-  disconnect: vi.fn(),
-});
 
 const PASSWORD = 'correct horse battery';
 
@@ -66,8 +29,8 @@ describe('POST /auth/signup', () => {
     expect(res.json()).toEqual({ id: expect.any(String), email: 'alice@example.com' });
     expect(res.body).not.toMatch(/password|argon2/i);
     // Stored as an argon2id hash, not the plain password.
-    expect(db.rows[0]?.password_hash).toMatch(/^\$argon2id\$/);
-    expect(db.rows[0]?.password_hash).not.toContain(PASSWORD);
+    expect(db.users[0]?.password_hash).toMatch(/^\$argon2id\$/);
+    expect(db.users[0]?.password_hash).not.toContain(PASSWORD);
   });
 
   it('returns 409 for a duplicate email, ignoring case', async () => {

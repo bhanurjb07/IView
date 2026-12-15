@@ -41,6 +41,7 @@ services:
       PORT: '3000'
       DATABASE_URL: postgres://iview:iview@postgres:5432/iview
       REDIS_URL: redis://redis:6379
+      TRUST_PROXY: ${TRUST_PROXY:-false}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env (see .env.example)}
     ports:
       - '3000:3000'

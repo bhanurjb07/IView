@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config/env.js';
+import { hashToken } from '../src/services/tokens.js';
 import { TEST_JWT_SECRET } from './helpers.js';
 
 // Needs real Postgres (migrated) and Redis. CI provides both; locally set DATABASE_URL and REDIS_URL.
@@ -60,8 +61,59 @@ run('auth against real Postgres and Redis', () => {
     expect(me.json()).toEqual({ id: created.json().id, email: email.toLowerCase() });
   });
 
+  it('rotates refresh tokens, detects reuse and kills the family', async () => {
+    const login = (await post('/auth/login', { email, password })).json();
+    const first = login.refreshToken as string;
+
+    const r1 = await post('/auth/refresh', { refreshToken: first });
+    expect(r1.statusCode).toBe(200);
+    const second = r1.json().refreshToken as string;
+
+    const r2 = await post('/auth/refresh', { refreshToken: second });
+    expect(r2.statusCode).toBe(200);
+    const third = r2.json().refreshToken as string;
+    expect(new Set([first, second, third]).size).toBe(3);
+
+    // Reusing the first (already rotated) token fails and also kills the newest one.
+    expect((await post('/auth/refresh', { refreshToken: first })).statusCode).toBe(401);
+    expect((await post('/auth/refresh', { refreshToken: third })).statusCode).toBe(401);
+
+    const rows = await pool.query(
+      'SELECT revoked_at, token_hash FROM refresh_tokens WHERE family_id = (SELECT family_id FROM refresh_tokens WHERE token_hash = $1)',
+      [hashToken(first)],
+    );
+    expect(rows.rows).toHaveLength(3);
+    expect(rows.rows.every((r) => r.revoked_at !== null)).toBe(true);
+    expect(JSON.stringify(rows.rows)).not.toContain(third);
+  });
+
+  it('lets exactly one of two parallel refreshes with the same token succeed', async () => {
+    const { refreshToken } = (await post('/auth/login', { email, password })).json();
+    const results = await Promise.all([
+      post('/auth/refresh', { refreshToken }),
+      post('/auth/refresh', { refreshToken }),
+    ]);
+    expect(results.map((r) => r.statusCode).sort()).toEqual([200, 401]);
+  });
+
+  it('logout revokes the family and logout-all revokes every family of the user', async () => {
+    const a = (await post('/auth/login', { email, password })).json();
+    const b = (await post('/auth/login', { email, password })).json();
+    expect((await post('/auth/logout', { refreshToken: a.refreshToken })).statusCode).toBe(204);
+    expect((await post('/auth/refresh', { refreshToken: a.refreshToken })).statusCode).toBe(401);
+
+    const out = await app.inject({
+      method: 'POST',
+      url: '/auth/logout-all',
+      headers: { authorization: `Bearer ${b.accessToken}` },
+      remoteAddress: ip,
+    });
+    expect(out.statusCode).toBe(204);
+    expect((await post('/auth/refresh', { refreshToken: b.refreshToken })).statusCode).toBe(401);
+  });
+
   it('enforces the login rate limit through Redis', async () => {
-    // Already used 2 login attempts above; the limit is 10 per minute.
+    // Earlier tests already used some of the 10 logins per minute allowed for this IP.
     const statuses: number[] = [];
     for (let i = 0; i < 9; i++) {
       statuses.push((await post('/auth/login', { email, password: 'wrong password' })).statusCode);
