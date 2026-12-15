@@ -1,14 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
-import { loadConfig } from '../src/config/env.js';
+import { testConfig } from './helpers.js';
 
-const config = loadConfig({
-  NODE_ENV: 'test',
-  LOG_LEVEL: 'silent',
-  DATABASE_URL: 'postgres://user:secret@db.invalid:5432/iview',
-  REDIS_URL: 'redis://:secret@redis.invalid:6379',
-});
+const config = testConfig();
 
 const upDb = () => ({
   query: vi.fn().mockResolvedValue({ rows: [{ '?column?': 1 }] }),

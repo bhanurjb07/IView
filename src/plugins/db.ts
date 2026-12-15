@@ -16,7 +16,9 @@ export interface DbPluginOptions {
 
 export default fp<DbPluginOptions>(
   async (app, opts) => {
-    const db: Db = opts.client ?? new pg.Pool({ connectionString: opts.connectionString });
+    const db: Db =
+      opts.client ??
+      new pg.Pool({ connectionString: opts.connectionString, connectionTimeoutMillis: 5000 });
     if (db instanceof pg.Pool) {
       db.on('error', (err) =>
         app.log.error({ code: (err as { code?: string }).code }, 'postgres idle client error'),
